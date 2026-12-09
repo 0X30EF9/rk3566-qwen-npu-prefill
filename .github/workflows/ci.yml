@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lint-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check shell script syntax
+        run: |
+          for f in scripts/*.sh; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+
+      - name: Check Python script syntax and shared module
+        run: |
+          python3 -m py_compile scripts/*.py scripts/qwen-chat
+          python3 -c "
+          import sys
+          sys.path.insert(0, 'scripts')
+          import ros_common
+          prompt = ros_common.chatml('hello', system='sys')
+          assert '<|im_start|>system' in prompt and '<|im_start|>user' in prompt
+          assert ros_common.read_answer('prefix {\"a\": 1} suffix') == {'a': 1}
+          assert ros_common.normalized_reason('Base_Lost!') == 'base lost'
+          "
+
+      - name: Validate examples and service unit
+        run: |
+          python3 -c "
+          from pathlib import Path
+          for p in sorted(Path('examples').glob('*.txt')):
+              assert p.read_text(encoding='utf-8').strip(), f'{p} is empty'
+          unit = Path('scripts/tspi-qwen-ros.service').read_text(encoding='utf-8')
+          for section in ('[Unit]', '[Service]', '[Install]'):
+              assert section in unit, f'Missing {section}'
+          print('All checks passed.')
+          "
