@@ -1,0 +1,24 @@
+[Unit]
+Description=Taishan Pi Qwen2.5-1.5B ROS diagnostic inference
+After=local-fs.target
+RequiresMountsFor=/userdata/qwen-rk3566 /userdata/qwen-1p5b
+
+[Service]
+Type=exec
+DynamicUser=yes
+RuntimeDirectory=tspi-qwen-ros
+RuntimeDirectoryMode=0750
+WorkingDirectory=/opt/tspi-qwen-ros
+Environment=TSPI_FFN_LAYERS=0
+Environment=PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=LD_PRELOAD
+ExecStart=/userdata/qwen-rk3566/llama.cpp-b6051/build/bin/llama-server -m /userdata/qwen-1p5b/qwen2.5-1.5b-instruct-q4_0.gguf --host 127.0.0.1 --port 18765 -c 2048 -b 256 -ub 128 -np 1 -t 4 -tb 4 -ngl 0 --no-warmup --slots --slot-save-path /run/tspi-qwen-ros
+ExecStartPost=/usr/bin/python3 /opt/tspi-qwen-ros/serve-ros-prefix.py prime /opt/tspi-qwen-ros/ros-compact.txt --port 18765
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=150s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

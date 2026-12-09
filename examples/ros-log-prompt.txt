@@ -1,0 +1,18 @@
+<|im_start|>system
+You are a helpful assistant.<|im_end|>
+<|im_start|>user
+你是 ROS 2 调试助手。请根据下面这段模拟日志，用不超过 180 字的中文按三行回答：“结论：”“证据：”“先检查：”。说明导航为何中止、底盘是否掉线，以及雷达恢复后导航是否自动恢复。请引用关键日志或时间，并给出优先检查项。区分日志证实的直接原因和待验证的硬件原因；不要编造。
+
+日志：
+[00.000] [INFO]  [base_driver] /dev/ttyUSB0 connected; odom 30 Hz.
+[00.200] [INFO]  [lidar_driver] /scan publishing at 10 Hz.
+[01.000] [INFO]  [bt_navigator] Goal accepted. Local costmap uses /scan.
+[03.200] [WARN]  [lidar_driver] Read timeout; last valid scan age 1.1 s.
+[04.100] [WARN]  [local_costmap] No fresh /scan for 2.0 s; costmap not current.
+[04.200] [WARN]  [controller_server] Stop: local costmap not current.
+[04.220] [INFO]  [base_driver] cmd_vel=0.00; odom still 30 Hz.
+[06.800] [ERROR] [bt_navigator] Goal aborted: local costmap update timeout.
+[08.500] [INFO]  [lidar_driver] /scan recovered to 10 Hz.
+[08.750] [INFO]  [local_costmap] Current again. No new goal received.
+<|im_end|>
+<|im_start|>assistant

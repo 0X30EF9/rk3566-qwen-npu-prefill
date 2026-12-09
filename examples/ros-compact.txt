@@ -1,0 +1,6 @@
+请根据下面的 ROS 2 日志，只输出一行 JSON，包含 cause（导航中止的直接原因）、base_online（底盘在线）、nav_resumed（导航是否自动恢复）。后两项用布尔值。底盘仍发布 /odom 表示底盘在线。代价地图恢复后，只有导航目标重新开始才算恢复导航。
+[03.200] WARN lidar_driver: /scan read timeout
+[04.100] WARN local_costmap: no fresh /scan; local costmap not current
+[04.220] INFO base_driver: cmd_vel=0.00; /odom still publishing at 30 Hz
+[06.800] ERROR bt_navigator: goal aborted due to local costmap update timeout
+[08.750] INFO local_costmap: current again; bt_navigator: no new goal received

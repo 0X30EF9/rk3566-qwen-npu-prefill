@@ -1,0 +1,8 @@
+只根据下面的 ROS 2 日志，用中文简短说明：导航为何停止？底盘是否离线？雷达恢复后有没有新目标？
+
+[03.200] [WARN] [lidar_driver] Read timeout; no fresh /scan.
+[04.100] [WARN] [local_costmap] Costmap not current.
+[04.220] [INFO] [base_driver] cmd_vel=0.00; odom still 30 Hz.
+[06.800] [ERROR] [bt_navigator] Goal aborted: local costmap update timeout.
+[08.500] [INFO] [lidar_driver] /scan recovered to 10 Hz.
+[08.750] [INFO] [local_costmap] Current again. No new goal received.
