@@ -2,21 +2,16 @@
 """Prime and use the ROS diagnosis prefixes of a local llama.cpp b6051 server."""
 
 import argparse
-import fcntl
 import json
 from pathlib import Path
-import runpy
 import sys
 import time
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from ros_common import EVENT_GRAMMAR, EVENT_INSTRUCTIONS, chatml, post, slot_lock
 
-PROBE = runpy.run_path(str(Path(__file__).with_name("probe-resident.py")))
-chatml = PROBE["chatml"]
-post = PROBE["post"]
-EVENT_INSTRUCTIONS = PROBE["EVENT_INSTRUCTIONS"]
-EVENT_GRAMMAR = PROBE["EVENT_GRAMMAR"]
+DEFAULT_LOCK = Path("/run/tspi-qwen-ros/slot.lock")
 COMPACT_SLOT = "ros-compact-prefix.bin"
 EVENT_SLOT = "ros-events-prefix.bin"
 
@@ -100,7 +95,7 @@ def diagnose(base, events):
 def main():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--port", type=int, default=18765)
-    common.add_argument("--lock", type=Path, default=Path("/run/tspi-qwen-ros/slot.lock"))
+    common.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     prime_parser = commands.add_parser("prime", parents=[common])
@@ -115,8 +110,8 @@ def main():
     base = f"http://127.0.0.1:{args.port}"
     try:
         # Restore and inference must target the same slot with no intervening request.
-        with args.lock.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        create_lock = args.command == "prime" or args.lock != DEFAULT_LOCK
+        with slot_lock(args.lock, create=create_lock):
             if args.command == "prime":
                 prime(base, args.prompt)
             else:

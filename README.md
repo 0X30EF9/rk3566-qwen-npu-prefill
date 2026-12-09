@@ -8,9 +8,20 @@
 
 ## 实测结果
 
-在泰山派上用 4 个 CPU 线程运行同一份 393 token ROS 2 模拟日志。INT8 NPU 配置从 16 层扩大到 24 层后，预热后的预填充从 **14.49 s 降到 8.20 s**，首次推理从进程启动到首 token 的时间从 **20.00 s 降到 15.39 s**。更早的纯 CPU 基线预填充为 **29.20 s**。
+在 2 GB 内存的泰山派 RK3566（4 核 Cortex-A55、llama.cpp b6051、CPU 4 线程）上，主要实测对比如下：
 
-24 层配置在这次测试中实际执行了 69 路 NPU FFN 投影，进程峰值 RSS 约 **982 MiB**。两种 INT8 配置在这条提示词上生成的 37 个 token 及结束标记一致。测试数据、对照范围和 FP16 结果见 [实测与复现](docs/benchmarks.md)。
+| 模型与配置 | 输入场景 | 热预填充 / 热首 token | 解码速度 | 进程峰值 RSS | 定位 |
+| --- | --- | ---: | ---: | ---: | --- |
+| Qwen2.5‑0.5B Q4_K_M · CPU 基线 | 393 tok ROS 日志 | 29.20 s（13.46 tok/s） | 7.96 tok/s | — | 0.5B CPU 基线 |
+| Qwen2.5‑0.5B Q4_K_M · NPU INT8 24 层 | 393 tok ROS 日志 | **8.20 s** | 7.56 tok/s | 982 MiB | 0.5B NPU 加速验证 |
+| Qwen2.5‑1.5B Q4_K_M · CPU | 199 tok 精简日志 | 37.65 s（5.29 tok/s） | 3.63 tok/s | 1171.5 MiB | 1.5B 原始量化基线 |
+| Qwen2.5‑1.5B Q4_0 · CPU (`CPU_REPACK`) | 199 tok 精简日志 | **9.46 s**（21.09 tok/s） | **4.73 tok/s** | 1402.2 MiB | A55 重排 4× 提速 |
+| Qwen2.5‑1.5B Q4_0 · 常驻 + Prefix Cache | 199 tok 原日志（重算 125 tok） | **6.04 s**（含恢复） | 4.73 tok/s | 1383.6 MiB | 常驻前缀复用 |
+| Qwen2.5‑1.5B Q4_0 · 常驻 + Prefix Cache | 59–76 tok 结构化事件（重算 11–28 tok） | **1.02–1.49 s**（含恢复） | 4.73 tok/s | 1383.6 MiB | **板端推荐部署方案** |
+
+在 **Qwen2.5‑0.5B‑Instruct Q4_K_M** 上用 4 个 CPU 线程运行 393 token ROS 2 模拟日志：INT8 NPU 配置从 16 层扩大到 24 层后，预热后的预填充从 **14.49 s 降到 8.20 s**，首次推理从进程启动到首 token 的时间从 **20.00 s 降到 15.39 s**，相比纯 CPU 基线（**29.20 s**）明显提速。24 层配置实际执行了 69 路 NPU FFN 投影，进程峰值 RSS 约 **982 MiB**，两种 INT8 配置生成的 37 个 token 及结束标记一致。
+
+在 **Qwen2.5‑1.5B‑Instruct** 上，2 GB 泰山派更适合使用 **Q4_0（利用 A55 的 `CPU_REPACK`）+ 常驻 Prefix Cache** 的纯 CPU 方案，完整数据、对照范围和 FP16 结果见 [实测与复现](docs/benchmarks.md)。
 
 ## 构建
 
@@ -36,7 +47,7 @@ cmake -S . -B build \
 cmake --build build -j2
 ~~~
 
-产物在 `build/bin/`：`ffn_runner`、`libtspi_qwen_ffn_int8.so` 和 `libtspi_qwen_ffn_fp16.so`。两个库由脚本用进程级 `LD_PRELOAD` 加载；原型依赖 b6051 的 GGML 动态符号。
+产物在 `build/bin/`：`ffn_runner`、`libtspi_qwen_ffn_int8.so` 和 `libtspi_qwen_ffn_fp16.so`。两个库由脚本用进程级 `LD_PRELOAD` 加载；原型依赖 b6051 的 GGML 动态符号，按单进程单次模型加载与单槽位推理设计（不支持在同一进程中卸载并重载模型）。
 
 ## Q4_0 常驻服务
 
@@ -55,13 +66,13 @@ printf '%s  %s\n' dcd819ff094852c38faba6873d8ff0c9d51eadb2844539e52042ae5d647bbf
 sudo bash scripts/install-ros-service.sh "$SERVER" "$MODEL"
 ~~~
 
-安装完成后，`tspi-qwen-ros.service` 会开机启动，预热固定指令的前缀缓存，并在 `127.0.0.1:18765` 提供推理。在板子的 root 终端运行 `qwen-chat` 开始聊天，输入 `/exit` 或按 `Ctrl+D` 退出。
+安装完成后，脚本会创建 `tspi-qwen` 系统用户与组，启用开机自启的 `tspi-qwen-ros.service`，预热固定指令的前缀缓存，并在 `127.0.0.1:18765` 提供推理。使用 `root` 或将普通用户加入 `tspi-qwen` 组（`sudo usermod -aG tspi-qwen "$USER"` 并重新登录）后，即可运行 `qwen-chat` 开始多轮对话；输入 `/clear` 清空历史，输入 `/exit` 或按 `Ctrl+D` 退出。
 
 本机 ROS 诊断使用缓存的 System Prompt，接收一条结构化事件并返回 JSON。
 
 ~~~bash
 printf '%s\n' 'odom=30Hz; abort reason=costmap update timeout; goal accepted; executing.' | \
-  sudo python3 /opt/tspi-qwen-ros/serve-ros-prefix.py diagnose
+  python3 /opt/tspi-qwen-ros/serve-ros-prefix.py diagnose
 systemctl status tspi-qwen-ros.service
 ~~~
 
@@ -83,7 +94,7 @@ TSPI_RAW_CHATML=1 TSPI_FFN_LAYERS=24 TSPI_FFN_MIN_ROWS=32 QWEN_RKNN_FFN_BUDGET_M
 
 这个命令运行一轮首次推理和一轮预热后推理。每轮在标准输出记录预填充、首 token、解码速度、token ID 和生成文本，NPU 统计写到标准错误。给普通文本提示词时省略 `TSPI_RAW_CHATML`，程序会应用模型的聊天模板。
 
-若需要给 ROS 节点预留更多内存，可用 `TSPI_FFN_LAYERS=16`，并把 `QWEN_RKNN_FFN_BUDGET_MB` 设为 `360`。该变量以 MiB 为单位，约束 RKNN 缓冲区预算。CPU、INT8 和 FP16 的复现命令见 [实测与复现](docs/benchmarks.md)。
+若需要给 ROS 节点预留更多内存，可用 `TSPI_FFN_LAYERS=16`，并把 `QWEN_RKNN_FFN_BUDGET_MB` 设为 `360`。该变量以 MiB 为单位约束 RKNN 缓冲区预算；**为防止基准测试中静默回退 CPU 污染结果，超出预算或 NPU 投影失败时进程会直接中止，而非自动回退 CPU**。`TSPI_FFN_VERIFY` 接受 `0` 或 `1`（默认 `0`）。CPU、INT8 和 FP16 的复现命令见 [实测与复现](docs/benchmarks.md)。
 
 ## Qwen2.5‑1.5B‑Instruct
 

@@ -2,12 +2,17 @@
 """Chat with the resident Q4_0 service on Taishan Pi."""
 
 import argparse
-import fcntl
 import json
-import runpy
 import sys
 from pathlib import Path
 from urllib.request import urlopen
+
+for _candidate in (Path(__file__).resolve().parent, Path("/opt/tspi-qwen-ros")):
+    if (_candidate / "ros_common.py").is_file():
+        sys.path.insert(0, str(_candidate))
+        break
+
+from ros_common import chatml, post, slot_lock
 
 
 SERVER = "http://127.0.0.1:18765"
@@ -53,24 +58,29 @@ def stream_reply(post, prompt, reply_tokens):
     raise RuntimeError("服务在回复结束前断开了连接")
 
 
-def chat(post, chatml):
-    previous = ""
+def chat():
+    history = []
     while True:
         text = input("你 > ").strip()
         if text == "/exit":
             return
+        if text == "/clear":
+            history.clear()
+            print("已清空对话历史。", file=sys.stderr)
+            continue
         if not text:
             continue
 
         turn = chatml(text)
+        trimmed = list(history)
         try:
-            with LOCK.open("rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with slot_lock(LOCK, create=False):
                 capacity = context_size() - CONTEXT_RESERVE_TOKENS
-                prompt = previous + turn
+                prompt = "".join(trimmed) + turn
                 remaining = capacity - input_token_count(post, prompt)
-                if previous and remaining < MIN_REPLY_TOKENS:
-                    prompt = turn
+                while trimmed and remaining < MIN_REPLY_TOKENS:
+                    trimmed.pop(0)
+                    prompt = "".join(trimmed) + turn
                     remaining = capacity - input_token_count(post, prompt)
                 if remaining < MIN_REPLY_TOKENS:
                     print("这条消息太长，缩短后再发送。", file=sys.stderr)
@@ -79,15 +89,14 @@ def chat(post, chatml):
         except (OSError, ValueError, RuntimeError) as error:
             print(f"\n请求失败：{error}", file=sys.stderr)
             continue
-        previous = turn + reply + "<|im_end|>\n"
+        history = trimmed + [turn + reply + "<|im_end|>\n"]
 
 
 def main():
-    parser = argparse.ArgumentParser(description="与泰山派上的常驻 Q4_0 对话。输入 /exit 退出。")
+    parser = argparse.ArgumentParser(description="与泰山派上的常驻 Q4_0 对话。输入 /clear 清空历史，输入 /exit 退出。")
     parser.parse_args()
     try:
-        helpers = runpy.run_path("/opt/tspi-qwen-ros/probe-resident.py")
-        chat(helpers["post"], helpers["chatml"])
+        chat()
     except (EOFError, KeyboardInterrupt):
         print()
 

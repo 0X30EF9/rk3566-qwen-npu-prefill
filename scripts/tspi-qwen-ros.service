@@ -1,13 +1,16 @@
 [Unit]
 Description=Taishan Pi Qwen2.5-1.5B ROS diagnostic inference
 After=local-fs.target
+# Template paths below are rewritten by scripts/install-ros-service.sh during installation.
 RequiresMountsFor=/userdata/qwen-rk3566 /userdata/qwen-1p5b
 
 [Service]
 Type=exec
-DynamicUser=yes
+User=tspi-qwen
+Group=tspi-qwen
+UMask=0007
 RuntimeDirectory=tspi-qwen-ros
-RuntimeDirectoryMode=0750
+RuntimeDirectoryMode=0770
 WorkingDirectory=/opt/tspi-qwen-ros
 Environment=TSPI_FFN_LAYERS=0
 Environment=PYTHONDONTWRITEBYTECODE=1

@@ -322,8 +322,8 @@ int main(int argc, char ** argv) {
             throw std::runtime_error("TSPI_FFN_LAYERS exceeds the model layer count");
         }
         const auto * vocab = llama_model_get_vocab(model.get());
-        const char * raw = std::getenv("TSPI_RAW_CHATML");
-        auto tokens = tokenize(vocab, raw && std::string(raw) == "1" ? user : format_prompt(model.get(), user));
+        const bool raw_chatml = env_flag("TSPI_RAW_CHATML");
+        auto tokens = tokenize(vocab, raw_chatml ? user : format_prompt(model.get(), user));
         const auto needed = tokens.size() + static_cast<size_t>(prefill_only ? 1 : generated);
         const auto model_context = llama_model_n_ctx_train(model.get());
         if (model_context < 1 || needed > static_cast<size_t>(model_context)) {

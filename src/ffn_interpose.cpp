@@ -8,6 +8,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility>
@@ -34,8 +35,9 @@ struct State {
     int layers=env_int("TSPI_FFN_LAYERS",0,28,1);
     int min_rows=env_int("TSPI_FFN_MIN_ROWS",2,128,64);
     std::string ops=std::getenv("TSPI_FFN_OPS")?std::getenv("TSPI_FFN_OPS"):"gate,up,down";
-    bool verify=std::getenv("TSPI_FFN_VERIFY")!=nullptr;
+    bool verify=env_int("TSPI_FFN_VERIFY",0,1,0)!=0;
     bool verify_all_rows=env_int("TSPI_FFN_VERIFY_ALL_ROWS",0,1,0)!=0;
+    std::mutex mu;
     int npu_graphs=0, small_cpu_graphs=0, unexpected_cpu_graphs=0;
     size_t reserved=0;
     std::map<std::pair<int,int>,Measure> measured;
@@ -110,6 +112,7 @@ void compute(ggml_tensor *y,int ith,int,void *) {
     auto *out=static_cast<float*>(y->data);
     if(!w->data || !activation || !out) fail("CPU-accessible buffer unavailable",w->name,m);
     auto &s=state();
+    std::lock_guard<std::mutex> lock(s.mu);
     const auto start=Clock::now();
     if(!npu_ffn(w,activation,out,m)) {
         const auto why=npu_ffn_last_stats();
@@ -141,14 +144,28 @@ extern "C" ggml_tensor * ggml_mul_mat(ggml_context *ctx,ggml_tensor *a,ggml_tens
     auto &s=state();
     if(!s.selected(a->name)) return cpu(ctx,a,b);
     const int m=int(b->ne[1]);
-    if(m<s.min_rows) { ++s.small_cpu_graphs; return cpu(ctx,a,b); }
+    if(m<s.min_rows) {
+        {
+            std::lock_guard<std::mutex> lock(s.mu);
+            ++s.small_cpu_graphs;
+        }
+        return cpu(ctx,a,b);
+    }
     if(!npu_ffn_supports_shape(a->ne[0],a->ne[1]) || m>128 || a->ne[0]!=b->ne[0] || a->ne[2]!=1 || b->ne[2]!=1 ||
        a->ne[3]!=1 || b->ne[3]!=1 || b->type!=GGML_TYPE_F32 || !ggml_is_contiguous(a) || !ggml_is_contiguous(b)) {
-        if(++s.unexpected_cpu_graphs==1)
+        bool log_skip=false;
+        {
+            std::lock_guard<std::mutex> lock(s.mu);
+            log_skip=(++s.unexpected_cpu_graphs==1);
+        }
+        if(log_skip)
             std::fprintf(stderr,"FFN_NPU_SKIPPED weight=%s M=%d K=%lld N=%lld\n",a->name,m,(long long)a->ne[0],(long long)a->ne[1]);
         return cpu(ctx,a,b);
     }
-    ++s.npu_graphs;
+    {
+        std::lock_guard<std::mutex> lock(s.mu);
+        ++s.npu_graphs;
+    }
     ggml_tensor *args[]={a,b};
     return ggml_custom_4d(ctx,GGML_TYPE_F32,a->ne[1],m,1,1,args,2,compute,1,nullptr);
 }

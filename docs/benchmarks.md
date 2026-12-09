@@ -1,8 +1,10 @@
 # 泰山派实测
 
-平台：泰山派 RK3566，2 GB 内存，ARM64 Linux。模型为 [Qwen 官方 Qwen2.5-0.5B-Instruct Q4_K_M GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)，llama.cpp b6051，CPU 4 线程，微批次上限 128。INT8 和 FP16 指 NPU 矩阵乘法采用的数据格式，磁盘上的模型文件始终是同一份 Q4_K_M GGUF。
+平台：泰山派 RK3566，2 GB 内存，ARM64 Linux，llama.cpp b6051，CPU 4 线程，微批次上限 128。下文分为 **Qwen2.5-1.5B-Instruct**（Q4_K_M 与 Q4_0）和 **Qwen2.5-0.5B-Instruct**（Q4_K_M）两部分实测。INT8 和 FP16 指 NPU 矩阵乘法采用的数据格式，磁盘上的模型文件始终是对应的官方 GGUF。
 
-## Qwen2.5‑1.5B 的 FFN 尺寸验证
+## Qwen2.5-1.5B 实测
+
+### FFN 尺寸验证
 
 用 32 行模拟输入在同一块 RK3566 上测试两个尺寸。每种尺寸抽查首尾行的 65 个输出列，与在 CPU 上用未量化的 FP32 测试权重计算的结果比较。
 
@@ -114,10 +116,14 @@ printf '%s\n' 'odom=30Hz; abort reason=costmap update timeout; goal accepted; ex
 
 ```bash
 python3 /opt/tspi-qwen-ros/probe-cached-service.py /opt/tspi-qwen-ros/ros-compact.txt \
-    --baseline /userdata/qwen-1p5b/quant-ab/q40.jsonl
+    --baseline /path/to/q40.jsonl
 ```
 
-## 189 token：仅预填充
+## Qwen2.5-0.5B 实测
+
+以下测试使用 [Qwen 官方 Qwen2.5-0.5B-Instruct Q4_K_M GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf)。
+
+### 189 token：仅预填充
 
 | 运行配置 | 冷预填充 | 热预填充 | 热预填充速度 | 进程峰值 RSS |
 | --- | ---: | ---: | ---: | ---: |
@@ -130,7 +136,7 @@ python3 /opt/tspi-qwen-ros/probe-cached-service.py /opt/tspi-qwen-ros/ros-compac
 
 FP16 对每个权重抽取 64 项，与反量化后的 CPU 参考结果比较；24 个权重的相对 L2 误差约 **0.0046%–0.0364%**。这只是算子抽样，不是端到端精度评估。INT8 实际执行 48 个 FFN 权重，进程报告缓存/缓冲区保留约 300 MiB；8 层 FP16 实际执行 24 个权重，保留约 258 MiB。保留量和进程峰值 RSS 是不同指标。
 
-## 393 token：完整 ROS 2 日志提示词
+### 393 token：完整 ROS 2 日志提示词
 
 | 运行配置 | 冷预填充 | 热预填充 | 热预填充速度 | 从启动模型加载到首 token | CPU 解码 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -139,7 +145,7 @@ FP16 对每个权重抽取 64 项，与反量化后的 CPU 参考结果比较；
 
 同一 ChatML、贪心采样、最多生成 80 token；两边都在 37 个 token 后遇到相同的结束 token，实际序列一致。热预填充约 **2.00 倍**，冷首 token 时间缩短 **35%**。生成只提到雷达读取和代价地图更新超时，漏答了底盘状态和恢复后是否有新目标。本次结果不能作为日志分析准确率的证明。
 
-### 16 层与 24 层 INT8 对照
+#### 16 层与 24 层 INT8 对照
 
 两组依次启动各自的进程，运行同一份 393 token 示例，每组各测一次冷轮与热轮。两组均用 4 个 CPU 线程、128 微批次上限、32 行 NPU 门槛和 520 MiB RKNN 缓冲区预算。板上使用 RKNPU 0.9.8 和 `librknnrt.so` 2.3.2。
 

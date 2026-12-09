@@ -2,18 +2,24 @@
 """Measure fixed-prefix reuse on the resident Q4_0 ROS diagnosis server."""
 import argparse
 from contextlib import redirect_stdout
-from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
 from pathlib import Path
 from statistics import median
 import time
 
+from ros_common import (
+    COMPACT_EXPECTED,
+    EVENT_CASES,
+    EVENT_GRAMMAR,
+    EVENT_INSTRUCTIONS,
+    chatml,
+    post,
+    probe,
+    slot_lock,
+)
 
-probe_spec = spec_from_file_location("probe_resident", Path(__file__).with_name("probe-resident.py"))
-resident = module_from_spec(probe_spec)
-probe_spec.loader.exec_module(resident)
-
+DEFAULT_LOCK = Path("/run/tspi-qwen-ros/slot.lock")
 COMPACT_CASES = (
     "compact_first_full_prefill",
     "compact_second_full_prefill",
@@ -25,16 +31,14 @@ EVENT_SNAPSHOT = "ros-events-prefix.bin"
 
 def probe_cached(base, name, prompt, snapshot, baseline, **probe_settings):
     start = time.monotonic()
-    with resident.post(base, "/slots/0?action=restore", {"filename": snapshot}) as response:
+    with post(base, "/slots/0?action=restore", {"filename": snapshot}) as response:
         restore = json.load(response)
     restore_seconds = time.monotonic() - start
     if not isinstance(restore.get("n_restored"), int) or restore["n_restored"] <= 0:
         raise RuntimeError(f"No fixed prefix restored for {name}: {restore}")
 
-    output = StringIO()
-    with redirect_stdout(output):
-        resident.probe(base, name, prompt, cache=True, **probe_settings)
-    result = json.loads(output.getvalue())
+    with redirect_stdout(StringIO()):
+        result = probe(base, name, prompt, cache=True, **probe_settings)
     reused = result["prompt_tokens"] - result["prefill_tokens"]
     if not 0 < reused <= restore["n_restored"] < result["prompt_tokens"]:
         raise RuntimeError(f"Unexpected prefix reuse for {name}: reused {reused}, "
@@ -61,14 +65,14 @@ def probe_cached(base, name, prompt, snapshot, baseline, **probe_settings):
 
 def measure(base, compact, baseline):
     compact_results = [
-        probe_cached(base, name, resident.chatml(compact), COMPACT_SNAPSHOT, baseline,
-                     expected=resident.COMPACT_EXPECTED)
+        probe_cached(base, name, chatml(compact), COMPACT_SNAPSHOT, baseline,
+                     expected=COMPACT_EXPECTED)
         for name in COMPACT_CASES
     ]
     event_results = [
-        probe_cached(base, f"events_{name}", resident.chatml(log, resident.EVENT_INSTRUCTIONS),
-                     EVENT_SNAPSHOT, baseline, expected=expected, grammar=resident.EVENT_GRAMMAR)
-        for name, log, expected in resident.EVENT_CASES
+        probe_cached(base, f"events_{name}", chatml(log, EVENT_INSTRUCTIONS),
+                     EVENT_SNAPSHOT, baseline, expected=expected, grammar=EVENT_GRAMMAR)
+        for name, log, expected in EVENT_CASES
     ]
     unique_cases = compact_results[:1] + event_results
     summary = {
@@ -95,11 +99,9 @@ def main():
     parser.add_argument("prompt", type=Path, help="original 199-token ROS fixture")
     parser.add_argument("--port", type=int, default=18765, help="llama-server loopback port")
     parser.add_argument("--baseline", type=Path, help="uncached Q4_0 quant-compare JSONL")
-    parser.add_argument("--lock", type=Path, default=Path("/run/tspi-qwen-ros/slot.lock"),
+    parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK,
                         help="shared lock with the resident ROS client")
     args = parser.parse_args()
-
-    import fcntl
 
     baseline = None
     if args.baseline is not None:
@@ -107,8 +109,7 @@ def main():
         baseline = {row["case"]: row for row in rows if "case" in row}
     base = f"http://127.0.0.1:{args.port}"
     compact = args.prompt.read_text(encoding="utf-8").rstrip("\n") + "\n"
-    with args.lock.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with slot_lock(args.lock, create=(args.lock != DEFAULT_LOCK)):
         measure(base, compact, baseline)
 
 

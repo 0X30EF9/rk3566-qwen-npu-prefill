@@ -31,7 +31,25 @@ fi
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 service=tspi-qwen-ros.service
+service_user=tspi-qwen
 install_dir=/opt/tspi-qwen-ros
+
+if ! getent group "$service_user" >/dev/null; then
+    groupadd --system "$service_user"
+fi
+if ! id -u "$service_user" >/dev/null 2>&1; then
+    nologin=/usr/sbin/nologin
+    [[ -x $nologin ]] || nologin=/bin/false
+    useradd --system --gid "$service_user" --no-create-home --home-dir /nonexistent --shell "$nologin" "$service_user"
+fi
+if command -v runuser >/dev/null 2>&1; then
+    if ! runuser -u "$service_user" -- test -x "$server" -a -r "$model"; then
+        printf 'Service user %s cannot access %s or %s. Check directory traversal and read permissions.\n' \
+            "$service_user" "$server" "$model" >&2
+        exit 1
+    fi
+fi
+
 stage=$(mktemp -d)
 trap 'rm -f -- "$stage/$service"; rmdir -- "$stage"' EXIT
 
@@ -73,7 +91,7 @@ PY
 systemd-analyze verify "$stage/$service"
 install -d -m 0755 "$install_dir"
 mkdir -p /usr/local/bin
-install -m 0644 "$script_dir/"{probe-resident.py,probe-cached-service.py,serve-ros-prefix.py} "$install_dir/"
+install -m 0644 "$script_dir/"{ros_common.py,probe-resident.py,probe-cached-service.py,serve-ros-prefix.py} "$install_dir/"
 install -m 0644 "$script_dir/../examples/ros-compact.txt" "$install_dir/"
 install -m 0755 "$script_dir/qwen-chat" /usr/local/bin/qwen-chat
 install -m 0644 "$stage/$service" "/etc/systemd/system/$service"
@@ -84,4 +102,4 @@ if ! systemctl restart "$service" || ! systemctl is-active --quiet "$service"; t
     systemctl --no-pager --full status "$service" >&2 || true
     exit 1
 fi
-printf 'Q4_0 is ready on 127.0.0.1:18765. As root, run qwen-chat.\n'
+printf 'Q4_0 is ready on 127.0.0.1:18765. Run qwen-chat as root or add your user to the %s group.\n' "$service_user"
