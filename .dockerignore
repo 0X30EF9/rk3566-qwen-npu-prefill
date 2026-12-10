@@ -1,0 +1,9 @@
+.git
+.github
+build
+__pycache__
+*.pyc
+*.gguf
+*.rknn
+*.log
+*.jsonl

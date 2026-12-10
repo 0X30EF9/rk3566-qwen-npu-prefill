@@ -154,3 +154,20 @@ for dynamic in 0 1; do
     > "rows-$dynamic.jsonl"
 done
 ~~~
+
+## 可选 Docker 开发环境（`ros2-dev-workflow`）
+
+如需在开发机上统一运行 ROS 2 诊断脚本、验证脚本或使用 ARM64 交叉编译工具链，可直接启动可选开发容器（不影响泰山派板端原生部署；真实 RKNN NPU 推理仍需在 RK3566 硬件上执行）：
+
+~~~bash
+# Linux / macOS / WSL2
+./scripts/run_dev.sh
+./scripts/run_dev.sh python3 -m py_compile scripts/*.py scripts/qwen-chat
+~~~
+
+~~~powershell
+# Windows (PowerShell + Docker Desktop)
+.\scripts\run_dev.ps1
+~~~
+
+也支持在 VS Code 中通过 `.devcontainer/devcontainer.json` 直接 **Reopen in Container**。

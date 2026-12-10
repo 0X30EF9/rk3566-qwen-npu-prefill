@@ -1,0 +1,23 @@
+{
+  "name": "RK3566 Qwen ROS Dev (ROS 2 Humble)",
+  "build": {
+    "dockerfile": "../docker/Dockerfile",
+    "context": "..",
+    "args": {
+      "USER_ID": "1000",
+      "GROUP_ID": "1000"
+    }
+  },
+  "workspaceFolder": "/workspaces/rk3566-qwen-npu-prefill",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/rk3566-qwen-npu-prefill,type=bind",
+  "remoteUser": "rosuser",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-python.python",
+        "ms-iot.vscode-ros"
+      ]
+    }
+  }
+}
